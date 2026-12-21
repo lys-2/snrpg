@@ -8,7 +8,7 @@
 #pragma comment(lib, "dwmapi.lib")
                         
 #define max(a,b) (((a) > (b)) ? (a) : (b))
-#define SCORE 7
+#define SCORE 17
 #define count 1234
 #define sq 123456
 #define seed 1
@@ -132,9 +132,12 @@ void point(struct frame f, int x, int y, struct color c) {
     if (x >= 0 && x < f.width && y >= 0 && y < f.height) {
         int i = (int)(x + y * f.width) * 4;
         int cg = c.g + f.pixels[1 + i]; if (cg > 255) cg = 255;
+        int cr = c.r + f.pixels[1 + i]; if (cr > 255) cr = 255;
+        int cb = c.r + f.pixels[1 + i]; if (cb > 255) cb = 255;
         f.pixels[0 + i] += c.b;
         f.pixels[1 + i] = cg;
         f.pixels[2 + i] += c.r;
+        if (s.round) f.pixels[2 + i] = cr;
         f.pixels[3 + i] += c.ar;
     }
 }
@@ -199,6 +202,11 @@ void tool() {
       //  printf("PX %i", s.t.x);
 
     }
+    if (!strcmp("select", tools[s.t.id])) {
+        logg('e', s.select);
+        //  printf("SA");
+
+    }
     if (!strcmp("sa", tools[s.t.id])) {
         logg('x', s.t.x);
         logg('y', s.t.y);
@@ -231,12 +239,18 @@ void tool() {
     if (!strcmp("bucket", tools[s.t.id])) {}
     if (!strcmp("ring", tools[s.t.id])) {}
     if (!strcmp("circle", tools[s.t.id])) {
-        if (v2_circle(
-            (struct v2) { s.t.x, s.t.y },
-            (struct v2) { s.t.x, s.t.y },
-            s.t.s
-        ))
-            point(f2, s.t.x - s.dx, s.t.y - s.dy, s.t.c);
+        logg('x', s.t.x);
+        logg('y', s.t.y);
+        logg('c', 0.);
+        for (int i = 0; i < f2.width; i++) {
+            if (i>s.t.x - s.dx+32||i<s.t.x+s.dx-32) continue;
+            for (int j = 0; j < f2.height; j++) {
+                if (j>s.t.y - s.dy+32||j<s.t.y+s.dy-32) continue;
+                if (dist((struct v2) { s.t.x - s.dx, s.t.y - s.dy },
+                    (struct v2) { i, j })<32)
+                point(f2, i, j, s.t.c);
+            }
+        }
     }
     if (!strcmp("pick", tools[s.t.id])) {
         int x = s.t.x + s.dx;
@@ -254,7 +268,11 @@ void tool() {
         logg('x', s.t.x);
         logg('y', s.t.y);
         logg('w', 0.);
-        spawn((struct node) { "gem2", .x = s.t.x, .y = s.t.y, .s = s.t.s, .c = s.t.c });
+
+        int id =  spawn(s.scene[s.select]);
+        if (s.select == 0) { strcpy(s.scene[id].name, "gem3"); s.scene[id].c = green; s.scene[id].s = 3;  }
+        s.scene[id].x = s.t.x;
+        s.scene[id].y = s.t.y;
     }
     if (!strcmp("sample", tools[s.t.id])) {
         int w = s.t.rb.x - s.t.ra.x;
@@ -284,8 +302,8 @@ void init(int q, int w) {
     midiOutShortMsg(hMidiOut, 0x000000C0 | (99 << 8));
     midiOutShortMsg(hMidiOut, 0x00000090 | (28 << 8) | (55 << 16));
    // midiOutShortMsg(hMidiOut, 0x00000090 | (28 << 8) | (0 << 16));
-
     srand(seed);
+
     s.t.c = white;
     s.t.s = 3;
     s.t.id = 1;
@@ -352,6 +370,9 @@ void init(int q, int w) {
                 .c = cyan
         });
     }
+    spawn((struct node) { "gem2", .x = 11, .y = 11, .s = 3, .c = orange });
+    spawn((struct node) { "gem3", .x = 21, .y = 11, .s = 3, .c = green });
+
     for (int i = 1; i < count; i++) {
         if (!strcmp(s.scene[i].name, "char")) { s.control = i; break; }
     }
@@ -371,6 +392,8 @@ void reset(int x, int y, char round) {
     seq_buff = s.seq;
     s = def;
  //   s.seq = seq_buff;
+    midiOutReset(m2);
+    midiOutReset(hMidiOut);
     init(x, y); s.round = round;
     for (int i = 1; i < seq_buff.c; i++) {
         if (seq_buff.a[i].name[0] == 'x') { s.t.x = seq_buff.a[i].a; }
@@ -382,6 +405,10 @@ void reset(int x, int y, char round) {
         if (seq_buff.a[i].name[0] == 's') { s.t.id = 5; tool(); }
         if (seq_buff.a[i].name[0] == 't') { s.t.id = 2; tool(); }
         if (seq_buff.a[i].name[0] == 'w') { s.t.id = 7; tool(); }
+        if (seq_buff.a[i].name[0] == 'c') { s.t.id = 3; tool(); }
+        if (seq_buff.a[i].name[0] == 'e') { s.t.id = 0; s.select = seq_buff.a[i].a; tool(); }
+        s.t.id = 1;
+
     }
     QueryPerformanceCounter(&s.start);
 }
@@ -389,7 +416,7 @@ void query() {}
 void process(float dt) {
     for (int i = 1; i < count; i++) {
         if (!s.scene[i].is_spawned) continue;
-        if (strcmp(s.scene[i].name, "gem2")) continue;
+        if (!strcmp(s.scene[i].name, "gem2")) {
         if (v2_circle(
             (struct v2) {
             s.scene[s.control].x, s.scene[s.control].y
@@ -402,12 +429,28 @@ void process(float dt) {
         {
             s.scene[i].is_spawned = 0; s.score++;
             midiOutShortMsg(hMidiOut, 0x000000C0 | (10 << 8));
-            midiOutShortMsg(hMidiOut, 0x00000090 | (53 << 8) | (55 << 16));
+            midiOutShortMsg(hMidiOut, 0x00000090 | (53 << 8) | (33 << 16));
             midiOutShortMsg(m2, 0x000000C0 | (11 << 8));
-            midiOutShortMsg(m2, 0x00000090 | (53 << 8) | (55 << 16));
+            midiOutShortMsg(m2, 0x00000090 | (53 << 8) | (33 << 16));
         }
-
+        }
+        if (!strcmp(s.scene[i].name, "gem3")) {
+            if (s.t.id == 7) continue;
+            if (v2_circle(
+                (struct v2) { s.t.x, s.t.y },
+                (struct v2) {  s.scene[i].x, s.scene[i].y    },
+                s.scene[i].s
+            ))
+            {
+                s.scene[i].is_spawned = 0; s.score++;
+                midiOutShortMsg(hMidiOut, 0x000000C0 | (5 << 8));
+                midiOutShortMsg(hMidiOut, 0x00000090 | (82 << 8) | (33 << 16));
+                midiOutShortMsg(m2, 0x000000C0 | (5 << 8));
+                midiOutShortMsg(m2, 0x00000090 | (82 << 8) | (33 << 16));
+            }
+        }
     }
+
     if (s.score == SCORE) {
         reset(1, 1, 1);
         midiOutShortMsg(hMidiOut, 0x000000C0 | (49 << 8));
@@ -433,9 +476,9 @@ void clear(struct frame f) {
 
 static HDC device_context, frame_device_context;
 HFONT font, font2;
-void text(char* t, float x, float y, int sc) {
+void text(char* t, float x, float y, int sc, HFONT f) {
 
-    SelectObject(frame_device_context, font);
+    SelectObject(frame_device_context, f);
     SetTextColor(frame_device_context, RGB(0, 255*(!(s.t.c.g>100)), 0));
     SetBkMode(frame_device_context, 2);
     SetBkColor(frame_device_context, RGB(s.t.c.r, s.t.c.g, s.t.c.b));
@@ -477,7 +520,7 @@ void sample(struct frame src, struct frame dst, int ox, int oy) {
 void paint(struct frame f) {
     clear(f);
     sample(f2, f, (int)-s.dx, (int)-s.dy);
-    ring(f, (struct v2) { s.look_x, s.look_y }, red, 3);
+    ring(f, (struct v2) { s.t.x, s.t.y }, red, 3);
     ring(f, (struct v2) { s.scene[s.control].x, s.scene[s.control].y }, cyan, 11);
     for (int i = 0; i < count; i++) {
         if (!s.scene[i].is_spawned) continue;
@@ -494,18 +537,23 @@ void paint(struct frame f) {
                 red, s.scene[i].s - 2);
     }
     if (!strcmp("select", tools[s.t.id])) {
-        text("a", s.t.ra.x + s.dx, s.t.ra.y + s.dy, 16);
-        text("b", s.t.rb.x + s.dx, s.t.rb.y + s.dy, 16);
+        text("a", s.t.ra.x + s.dx, s.t.ra.y + s.dy, 16, font);
+        text("b", s.t.rb.x + s.dx, s.t.rb.y + s.dy, 16, font);
     }
-
+    if (GetAsyncKeyState('V') & 0x8000) {
+    for (int i = 0; i < count; i++) {
+        if (!s.scene[i].is_spawned) continue;
+            text(s.scene[i].name, s.scene[i].x+s.dx + 8, s.scene[i].y+s.dy + 6, 32, font2);
+        }
+    }
     char str[128];
     sprintf(str, "Hi! %i/:%i \n%i/:%i \n f:%ik \n Score: %i/%i \n %.1f \nT:%s \n%.1f %.1f %.1f %.1f \n S:%s[%i]",
         count, s.spawned, sq, s.seq.c, s.frames / 1000, s.score, SCORE,
         (double)(s.end.QuadPart - s.start.QuadPart) * 1.0 / (double)s.freq.QuadPart,
         tools[s.t.id], s.t.x, s.t.y, s.t.s, s.t.r, s.scene[s.select].name, s.select
     );
-    text(str, 0, frame.height, 128);
-    text(s.msg, 0, 32, frame.width);
+    text(str, 0, frame.height, 128, font);
+    text(s.msg, 0, 32, frame.width, font);
 }
 static BITMAPINFO frame_bitmap_info;
 static HBITMAP frame_bitmap;
@@ -586,7 +634,7 @@ LRESULT CALLBACK wpm(HWND window_handle,
 
         if (!s.is_mouse) {
             while (ShowCursor(TRUE) <= 0);
-            POINT p = { s.look_x + s.dx, frame.height - s.look_y - s.dy };
+            POINT p = { s.t.x + s.dx, frame.height - s.t.y - s.dy };
             ClientToScreen(window_handle, &p);
             SetCursorPos(p.x, p.y);
         }
@@ -669,6 +717,8 @@ LRESULT CALLBACK wpm(HWND window_handle,
                 printf("L %i %i \n", dx, dy);
                 s.scene[s.control].r -= dx / 333.;
                 SetCursorPos(c.x, c.y);
+                midiOutShortMsg(hMidiOut, 0x00000090 | (106 + rand() % 3 << 8) | (rand() % 6 << 16));
+                midiOutShortMsg(m2, 0x00000090 | (106 + rand() % 3 << 8) | (rand() % 44 << 16));
             }
         }
         if (!(GetAsyncKeyState('F') & 0x8000)) break;
@@ -688,9 +738,9 @@ LRESULT CALLBACK wpm(HWND window_handle,
         if (!strcmp("sample", tools[s.t.id])) {
             tool();
         }
-        if (!strcmp("spawn", tools[s.t.id])) { tool(); }
+        if (!strcmp("spawn", tools[s.t.id])) { s.t.id = 0; tool(); s.t.id = 7; tool(); }
         if (!strcmp("path", tools[s.t.id])) { tool(); }
-        if (!strcmp("circle", tools[s.t.id])) {    tool();    }
+        if (!strcmp("circle", tools[s.t.id])) { tool();    }
     } break;
     case WM_LBUTTONUP: {
         if (!s.is_mouse) break;
@@ -785,17 +835,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     frame_bitmap_info.bmiHeader.biCompression = BI_RGB;
     frame_device_context = CreateCompatibleDC(0);
     window_handle = CreateWindowA("My Window Class", L"snry template", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-        24, 24, 789, 345, NULL, NULL, hInstance, NULL);
+        24, 77, 789, 345, NULL, NULL, hInstance, NULL);
     if (window_handle == NULL) { return -1; }
 
-    font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+    font = CreateFontA(15, 0, 0, 0, FW_NORMAL, 0, 0, 0,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-        DEFAULT_PITCH, "Tahoma");
-    font2 = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-        DEFAULT_PITCH, "Terminal");
+        DEFAULT_PITCH, "Small Fonts");
+    font2 = CreateFontA(
+       12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        ANSI_CHARSET, OUT_RASTER_PRECIS, CLIP_DEFAULT_PRECIS,
+        NONANTIALIASED_QUALITY, FIXED_PITCH | FF_DONTCARE,
+        "Small Fonts"
+    );
     COLORREF titleBackgroundColor = RGB(45, 45, 45, 35);
     DwmSetWindowAttribute(window_handle, DWMWA_CAPTION_COLOR,
         &titleBackgroundColor, sizeof(titleBackgroundColor));
@@ -822,9 +874,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     paint(frame);
     load();
     paint(frame);
-    reset(1, 1, 1);
+    reset(1, 1, 0);
     paint(frame);
-    reset(1, 1, 1);
+    reset(1, 1, 0);
 
     while (!s.quit) {
 
@@ -842,32 +894,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         if (GetAsyncKeyState('W') & 0x8000) {
             struct v2 f = forward(s.scene[s.control].r);
             midiOutShortMsg(hMidiOut, 0x00000090 | (100 + rand() % 22 << 8) | (rand() % 8 << 16));
-            midiOutShortMsg(m2, 0x00000090 | (100 + rand() % 22 << 8) | (rand() % 4 << 16));
+            midiOutShortMsg(m2, 0x00000090 | (100 + rand() % 22 << 8) | (rand() % 55 << 16));
             s.scene[s.control].y += f.y / 11.;
             s.scene[s.control].x += f.x / 11.;
         }
         if (GetAsyncKeyState('D') & 0x8000) {
             struct v2 f = right(s.scene[s.control].r);
-            s.scene[s.control].y += f.y / 22.;
-            s.scene[s.control].x += f.x / 22.;
+            s.scene[s.control].y += f.y / 44.;
+            s.scene[s.control].x += f.x / 44.;
         }
         if (GetAsyncKeyState('S') & 0x8000) {
             struct v2 f = forward(s.scene[s.control].r);
-            s.scene[s.control].y -= f.y / 22.;
-            s.scene[s.control].x -= f.x / 22.;
+            s.scene[s.control].y -= f.y / 33.;
+            s.scene[s.control].x -= f.x / 33.;
         }
         if (GetAsyncKeyState('A') & 0x8000) {
             struct v2 f = right(s.scene[s.control].r);
-            s.scene[s.control].y -= f.y / 22.;
-            s.scene[s.control].x -= f.x / 22.;
+            s.scene[s.control].y -= f.y / 44.;
+            s.scene[s.control].x -= f.x / 44.;
         }
         if (GetAsyncKeyState('Q') & 0x8000) { int n = get_name(s.control, "char"); s.control = n; }
         if (GetAsyncKeyState(VK_UP) & 0x8000) { s.dy -= 1.; }
         if (GetAsyncKeyState(VK_DOWN) & 0x8000) { s.dy += 1.; }
         if (GetAsyncKeyState(VK_RIGHT) & 0x8000) { s.dx -= 1.; }
         if (GetAsyncKeyState(VK_LEFT) & 0x8000) { s.dx += 1.; }
-
-
 
         process(.1);
         while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
@@ -879,5 +929,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         UpdateWindow(window_handle);
 
     }
+    midiOutReset(m2);
+    midiOutReset(hMidiOut);
     return 0;
 }
