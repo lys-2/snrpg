@@ -1,4 +1,3 @@
-
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>
 #include <windows.h>
@@ -12,15 +11,15 @@
 #pragma comment(lib, "dwmapi.lib")
                         
 #define max(a,b) (((a) > (b)) ? (a) : (b))
-#define SCORE 21
+#define SCORE 5
 #define count 1234
 #define sq 123456
 #define seed 1
-#define cyan (struct color){0,255,222,255}
+#define cyan (struct color){0,222,222,255}
 #define red (struct color){255,0,0,255}
-#define green (struct color){0,255,0,255}
+#define green (struct color){0,222,0,255}
 #define blue (struct color){0,0,222,255}
-#define orange (struct color){255,111,0,255}
+#define orange (struct color){222,111,0,255}
 #define white (struct color){222,222,222,255}
 #define yellow (struct color){222,222,0,255}
 #define magenta (struct color){222,0,222,255}
@@ -33,7 +32,7 @@ struct color { unsigned char r, g, b, ar, ag, ab; };
 struct pixel { char r, g, b, a; };
 enum hits { Hscene, Hpixel };
 struct action { char name[4]; float a; };
-struct hit { char t; int i; struct v2 p; float r; };
+struct hit { char t; int i; struct v2 p; float r, dist; };
 struct seq { struct action a[sq]; int c; };
 struct frame { int width; int height; unsigned char* pixels; } frame, f2;
 struct node {
@@ -41,7 +40,8 @@ struct node {
     double x, y, r, s; struct color c;
     int at, ia, ib, path;
 };
-struct tool { char id, mat_id, ch; double x, y, r, s; struct v2 ra, rb; struct color c; int counter; char mat[8]; };
+struct tool { char id, mat_id, ch; double x, y, r, s;
+struct v2 ra, rb; struct color c; int counter, ia; char mat[8]; };
 struct group { int id[count], len; };
 struct state {
     LARGE_INTEGER freq, start, end;
@@ -55,9 +55,13 @@ struct state {
     char msg[256];
     int msg_len;
     char bin[1234567];
+    char text[12345];
+    int text_cur;
+    char scene_b[12345];
 };
 struct seq seq_buff, seq_empty;
 struct state s, def;
+char text_buf[12345];
 
 void paint(struct frame f);
 void console();
@@ -83,6 +87,23 @@ char mat[18][8] = {
 };
 #define nd s.scene[i]
 #define lp for (int i = 0; i < count; i++) {
+
+float rf(void) { return ((float)rand() / RAND_MAX) * 2.0f - 1.0f; }
+float sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
+void apply() {}
+void tune() {}
+void neu() { 
+    double n[14];
+    srand(1);
+    for (int i = 0; i < 14; i++) { n[i] = rf(); }
+    for (int i = 0; i < 14; i++) {
+        printf("w%.2f ", n[i]);
+    }
+    apply();
+    tune();
+    printf("OK!\n\n");
+};
+
 float lerp(double a, double b, double f) {
     float r = a * (1.0 - f) + (b * f);
     return r;
@@ -132,20 +153,21 @@ float ray_circle(struct v2 o, struct v2 d, struct v2 c, float r)
     return t < 0.0f ? 0.0f : t;
 }
 
-struct hit trace(struct v2 v, float r) {
+struct hit trace(struct v2 v, float r, float l) {
     int   bi = -1;
-    float bf = 33.;
     char bt=-1;
     struct v2 p;
+    float dist;
     struct v2 d = rot_or((struct v2) { 0, 1 }, (struct v2) { 0, 0 }, r);
-    for (float t = 0.5f; t <= bf; t += 0.5f) {
+    for (float t = 0.5f; t <= l; t += 0.5f) {
         p.x = (v.x + d.x * t);
         p.y = (v.y + d.y * t);
         int x = (int)p.x;
         int y = (int)p.y;
+        dist = t;
         if (x < 0 || x >= f2.width || y < 0 || y >= f2.height) break;
         if (f2.pixels[3 + (x + y * f2.width) * 4]) {
-                p.x = x; p.y = y; bi = x + y * f2.width; bf = t; bt = Hpixel; break;
+                p.x = x; p.y = y; bi = x + y * f2.width; l = t; bt = Hpixel; break;
         }
     }
     for (int i = 0; i < count; i++) {
@@ -159,13 +181,14 @@ struct hit trace(struct v2 v, float r) {
         if (!strcmp(s.scene[i].name, "dirt")) continue;
         float t = ray_circle(v, d, (struct v2) { s.scene[i].x, s.scene[i].y },
             s.scene[i].s);
-        if (t >= 0.0f && t < bf) { bi = i; bf = t; bt = Hscene; };
+        if (t >= 0.0f && t < l) { bi = i; l = t; bt = Hscene; dist = t; };
     }
     if (bi > -1) {
         if (bt == Hscene)
-        return (struct hit) { Hscene, bi, (struct v2) { s.scene[bi].x, s.scene[bi].y }, r };
+        return (struct hit) { Hscene, bi, (struct v2) { s.scene[bi].x, s.scene[bi].y },
+            r,dist };
         if (bt == Hpixel)
-        return (struct hit) { Hpixel, bi, p, r };
+        return (struct hit) { Hpixel, bi, p, r, dist };
     }
     return (struct hit) {-1};
 }
@@ -213,14 +236,14 @@ void point(struct frame f, int x, int y, struct color c) {
         int cg = c.g + f.pixels[1 + i]; if (cg > 255) cg = 255;
         int cr = c.r + f.pixels[2 + i]; if (cr > 255) cr = 255;
         int cb = c.b + f.pixels[0 + i]; if (cb > 255) cb = 255;
-        f.pixels[0 + i] += c.b;
-        f.pixels[1 + i] = cg;
-        f.pixels[2 + i] += c.r;
+        f.pixels[0 + i] += cb;
+        f.pixels[1 + i] += cg;
+        f.pixels[2 + i] += cr;
      //   if (s.round) f.pixels[2 + i] = cr;
-        f.pixels[3 + i] = c.ar;
+        f.pixels[3 + i] += c.ar;
     
     if (!strcmp("erase", mat[s.t.mat_id])) {
-        f.pixels[3 + i] = 0;
+        if(c.ar) f.pixels[3 + i]=0;
     }
     if (!strcmp("noise", mat[s.t.mat_id])) {
         struct color c = h2r(i/222222., 1., 1.);
@@ -379,19 +402,22 @@ void tool() {
     //    printf("PICK %i", s.t.c.r);
     }
     if (!strcmp("spawn", tools[s.t.id])) {
+
+        logg('e', (float)s.select);
         logg('x', s.t.x);
         logg('y', s.t.y);
         logg('l', s.t.s);
         logg('h', s.t.ch);
+        logg('1', s.t.ia);
         logg('w', 0.);
 
-        int id =  spawn(s.scene[s.select]);
-        if (s.select == 0) { strcpy(s.scene[id].name, "gem3"); s.scene[id].c = green; s.scene[id].s = 3;  }
+        int id = spawn(s.scene[s.select]);
         s.scene[id].x = s.t.x;
         s.scene[id].y = s.t.y;
         if (!strcmp(s.scene[id].name, "note"))
-        s.scene[id].s = s.t.s;
+            s.scene[id].s = s.t.s;
         s.scene[id].channel = s.t.ch;
+        s.scene[id].ia = s.t.ia;
     }
     if (!strcmp("sample", tools[s.t.id])) {
         int w = s.t.rb.x - s.t.ra.x;
@@ -400,15 +426,15 @@ void tool() {
             for (int j = 0; j < h; j++) {
                 point(f2, i + s.t.x - s.dx, j + s.t.y - s.dy, (struct color) {
                     f2.pixels[2 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
-                        f2.pixels[1 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
-                        f2.pixels[0 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
-                        f2.pixels[3 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
+                    f2.pixels[1 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
+                    f2.pixels[0 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
+                    f2.pixels[3 + (i + (int)s.t.ra.x + (j + (int)s.t.ra.y) * f2.width) * 4],
                 });
             }
         }
         logg('x', s.t.x);
         logg('y', s.t.y);
-        logg('s', 0.);
+        logg('s', s.t.s);
     //    printf("SAM %i", s.t.c.r);
 
     }
@@ -424,72 +450,20 @@ void init(int q, int w) {
     f2.height = 1024;
     free(f2.pixels);
     f2.pixels = malloc(f2.width * f2.height*4);
-    for (int i = 1; i < 13; i++) {
-        spawn((struct node) {
-            "char", .x = 234 + rand() % 128,
-                .y = 32 + rand() % 64,
-                .s = 4,
-                .c = green,
-                .r = (rand() % 123) / 22.
-        });
-    }
-    for (int i = 1; i < 13; i++) {
-        spawn((struct node) {
-            "dirt", .x = 456 + rand() % 128,
-                .y = 111 + rand() % 128,
-                .s = 3 + rand() % 34,
-                .c = orange
-        });
-    }
-    for (int i = 1; i < 13; i++) {
-        spawn((struct node) {
-            "pool", .x = 436 + rand() % 128,
-                .y = 111 + rand() % 128,
-                .s = 3 + rand() % 24,
-                .c = cyan
-        });
-    }
-    for (int i = 0; i < 3; i++) {
-        spawn((struct node) {
-            "tower", .x = 456 + rand() % 128,
-                .y = 111 + rand() % 128,
-                .s = 11 + rand() % 5,
-                .c = red
-        });
-    }
-    for (int i = 1; i < 11; i++) {
-        spawn((struct node) {
-            "gem", .x = i,
-                .y = 78 +
-                sin(i / 333.) * 111. +
-                sin(i / 31.) *
-                sin(i / 41.) *
-                sin(i / 1177.) *
-                31.,
-                .s = 2,
-                .c = blue
-        });
-    }
-    for (int i = 1; i < 12; i++) {
-        spawn((struct node) {
-            "gem", .x = i * 2,
-                .y = 78 +
-                sin(1.8 + i / 233.) * 111. +
-                sin(i / 3.) *
-                sin(i / 1.) *
-                sin(i / 1117.) *
-                31.,
-                .s = 31,
-                .c = cyan
-        });
-    }
+
+    spawn((struct node) { "char", .x = 222, .y = 11, .s = 5, .c = green });
+    spawn((struct node) { "gem", .x = 244, .y = 11, .s = 3, .c = orange });
+    spawn((struct node) { "pool", .x = 254, .y = 11, .s = 3, .c = orange });
+    spawn((struct node) { "tower", .x = 264, .y = 11, .s = 3, .c = orange });
+    spawn((struct node) { "dirt", .x = 274, .y = 11, .s = 3, .c = orange });
     spawn((struct node) { "gem2", .x = 311, .y = 11, .s = 3, .c = orange });
     spawn((struct node) { "gem3", .x = 321, .y = 11, .s = 3, .c = green });
+    spawn((struct node) { "note", .x = 331, .y = 11, .s = 4, .c = cyan });
     spawn((struct node) { "hole", .x = 331, .y = 11, .s = 4, .c = cyan });
-    spawn((struct node) { "note", .x = 341, .y = 11, .s = 4, .c = cyan });
     spawn((struct node) { "nstop", .x = 351, .y = 11, .s = 4, .c = cyan });
     spawn((struct node) { "tport", .x = 361, .y = 11, .s = 4, .c = magenta });
     spawn((struct node) { "gem4", .x = 371, .y = 11, .s = 3, .c = red });
+    spawn((struct node) { "text", .x = 381, .y = -11, .s = 4., .c = green });
     midiOutShortMsg(hMidiOut, 0x000000C0 | (35 << 8));
     midiOutShortMsg(hMidiOut, 0x00000090 | (28 << 8) | (22 << 16));
     midiOutShortMsg(hMidiOut, 0x000000C0 | (89 << 8));
@@ -499,7 +473,6 @@ void init(int q, int w) {
     for (int i = 1; i < count; i++) {
         if (!strcmp(s.scene[i].name, "char")) { s.control = i; break; }
     }
-
 };
 
 void save() {
@@ -526,20 +499,25 @@ void note(char ch, char t, char v) {
     midiOutShortMsg(hMidiOut, (0xC0u | 0) | ((DWORD)( 33+rand()%2 & 0x7F) << 8));
     midiOutShortMsg(hMidiOut, (0x90u | 0)| ((DWORD)(t & 0x7F) << 8)| ((DWORD)(v & 0x7F) << 16));
 }
-
 void reset(int x, int y, char round) {
     printf("\n R \n");
     seq_buff = s.seq;
+    int tc = s.text_cur;
+    memcpy(text_buf, s.text, sizeof(s.text));
     s = def;
+    s.text_cur = tc;
+    memcpy(s.text, text_buf, sizeof(text_buf));
+
  //   s.seq = seq_buff;
     midiOutReset(m2);
     midiOutReset(hMidiOut);
     init(x, y); s.round = round;
-    for (int i = 1; i < seq_buff.c; i++) {
+    for (int i = 0; i < seq_buff.c; i++) {
         if (seq_buff.a[i].name[0] == 'x') { s.t.x = seq_buff.a[i].a; }
         if (seq_buff.a[i].name[0] == 'y') { s.t.y = seq_buff.a[i].a; }
         if (seq_buff.a[i].name[0] == 'l') { s.t.s = seq_buff.a[i].a; }
         if (seq_buff.a[i].name[0] == 'h') { s.t.ch = seq_buff.a[i].a; }
+        if (seq_buff.a[i].name[0] == '1') { s.t.ia = seq_buff.a[i].a; }
         if (seq_buff.a[i].name[0] == 'p') { s.t.id = 1; tool(); }
         if (seq_buff.a[i].name[0] == 'k') { s.t.id = 6; tool(); }
         if (seq_buff.a[i].name[0] == 'a') { s.t.id = 8; tool(); }
@@ -550,8 +528,9 @@ void reset(int x, int y, char round) {
         if (seq_buff.a[i].name[0] == 'c') { s.t.id = 3; tool(); }
         if (seq_buff.a[i].name[0] == 'r') { s.t.id = 10; tool(); }
         if (seq_buff.a[i].name[0] == 'm') { s.t.id = 11; tool(); }
-        if (seq_buff.a[i].name[0] == 'e') { s.t.id = 0; s.select = seq_buff.a[i].a; tool(); }
-        s.t.id = 1;
+        if (seq_buff.a[i].name[0] == 'e') { s.t.id = 0;
+        s.select = seq_buff.a[i].a; tool(); }
+       // s.t.id = 1;
     }
     QueryPerformanceCounter(&s.start);
 }
@@ -571,7 +550,7 @@ void process(float dt) {
     if (s.frames==111) console();
     double last = s.time;
     s.time = (double)(s.end.QuadPart - s.start.QuadPart) * 1.0 / (double)s.freq.QuadPart;
-    for (int i = 1; i < count; i++) {
+    for (int i = 0; i < count; i++) {
         if (!s.scene[i].is_spawned) continue;
         if (!strcmp(s.scene[i].name, "hit") && rand()%133 == 0) { delete(i); }
         if (!strcmp(s.scene[i].name, "trace" ) && rand()%233 == 0) { delete(i); }
@@ -649,18 +628,20 @@ void process(float dt) {
         }
 
     }
-    if (1) {
+    if (!s.is_mouse) {
         if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) {
+            float r = (rand() % 111)/1111.;
     struct hit h= trace(
         (struct v2) { s.scene[s.control].x,s.scene[s.control].y },
-        s.scene[s.control].r+(rand()%111)/1111.);
-
+        s.scene[s.control].r+r, 133.);
+    if (h.dist == 0) h.dist = 123;
     spawn((struct node) {
         "trace", .s =2,
             .c = (struct color){11,11,11,111 },
             .x = s.scene[s.control].x,
             .y = s.scene[s.control].y,
-            .r= s.scene[s.control].r
+            .r= s.scene[s.control].r+r,
+            .ia= h.dist
     });
     if (h.t > -1 && (rand()%33)==0) {
         note(6, 77,
@@ -708,14 +689,6 @@ void process(float dt) {
         r += 1; r %= 2;
         reset(1, 1, r);
         if (r == 1) {
-            midiOutShortMsg(hMidiOut, 0x000000C0 | (49 << 8));
-            midiOutShortMsg(hMidiOut, 0x00000090 | (56 << 8) | (44 << 16));
-            midiOutShortMsg(hMidiOut, 0x00000090 | (61 << 8) | (33 << 16));
-            midiOutShortMsg(hMidiOut, 0x00000090 | (63 << 8) | (22 << 16));
-            midiOutShortMsg(m2, 0x000000C0 | (49 << 8));
-            midiOutShortMsg(m2, 0x00000090 | (56 << 8) | (11 << 16));
-            midiOutShortMsg(m2, 0x00000090 | (61 << 8) | (7 << 16));
-            midiOutShortMsg(m2, 0x00000090 | (63 << 8) | (4 << 16));
         }
     }
     s.frames++;
@@ -789,6 +762,7 @@ void paint(struct frame f) {
         }
         if (!strcmp(s.scene[i].name, "nstop")) continue;
         ring(f, (struct v2) { s.scene[i].x, s.scene[i].y }, s.scene[i].c, s.scene[i].s);
+
         if (!strcmp(s.scene[i].name, "tower"))
             circle(f, (struct v2) { s.scene[i].x, s.scene[i].y }, s.scene[i].c, s.scene[i].s);
         if (!strcmp(s.scene[i].name, "point"))
@@ -799,17 +773,32 @@ void paint(struct frame f) {
                     s.scene[i].r
                 ),
                 red, s.scene[i].s - 2);
-        if (!strcmp(s.scene[i].name, "trace"))
+        if (!strcmp(s.scene[i].name, "trace")){
+            line_ab(f,
+                (struct v2) { s.scene[i].x, s.scene[i].y},
+                rot_or((struct v2) { s.scene[i].x, s.scene[i].y + s.scene[i].ia
+            }, (struct v2) { s.scene[i].x, s.scene[i].y },
+                    s.scene[i].r
+                ),
+                (struct color) {0,0,22,22}
+                );
             ring(f,
                 rot_or((struct v2) { s.scene[i].x, s.scene[i].y + 5 }, (struct v2) { s.scene[i].x, s.scene[i].y },
                     s.scene[i].r
                 ),
                 red, s.scene[i].s);
+            }
+        if (!strcmp("text", s.scene[i].name)) {
+            circle(f, (struct v2) { s.scene[i].x, s.scene[i].y }, s.scene[i].c, s.scene[i].s);
+            text(&s.text[s.scene[i].ia], s.scene[i].x + s.dx, s.scene[i].y + s.dy,
+                164, font2);
+        }
     }
     if (!strcmp("select", tools[s.t.id])) {
         text("a", s.t.ra.x + s.dx, s.t.ra.y + s.dy, 16, font);
         text("b", s.t.rb.x + s.dx, s.t.rb.y + s.dy, 16, font);
     }
+
     if (GetAsyncKeyState('V') & 0x8000) {
     for (int i = 0; i < count; i++) {
         if (!s.scene[i].is_spawned) continue;
@@ -823,8 +812,10 @@ void paint(struct frame f) {
         tools[s.t.id], s.t.x, s.t.y, s.t.s, s.t.r, s.scene[s.select].name, s.select, mat[s.t.mat_id], s.channel
     );
     text(str, 0, frame.height, 128, font);
-    text(s.msg, 0, 32, frame.width, font);
+    if (s.is_text) text("::", 0, 16, frame.width, font);
+    if (s.is_text) text(s.msg, 0, 32, frame.width, font);
 }
+
 static BITMAPINFO frame_bitmap_info;
 static HBITMAP frame_bitmap;
 static PAINTSTRUCT ps;
@@ -875,107 +866,119 @@ LRESULT CALLBACK wpm(HWND window_handle,
         if (ch == '\b') {
             if (s.msg_len > 0) s.msg[--s.msg_len] = '\0';
         }
-        else if (ch == '\r') {
-            printf("player:%s\n", s.msg);
-            s.msg_len = 0;
-            s.msg[0] = '\0';
-            s.is_text = 0;
-        }
         else if (ch >= 32 && ch <= 126 && s.msg_len < sizeof(s.msg) - 1) {
             s.msg[s.msg_len++] = ch;
             s.msg[s.msg_len] = '\0';
         }
     } break;
     }
+    if (!s.is_text) {
 
-    if (message == WM_KEYDOWN) {
-        if (wParam <= 57 && wParam >= 48) s.t.id = wParam - 49;
-        if (wParam == VK_F11 && !(lParam & (1 << 30))) {
+        if (message == WM_KEYDOWN) {
+            if (wParam <= 57 && wParam >= 48) s.t.id = wParam - 49;
+            if (wParam == VK_F11 && !(lParam & (1 << 30))) {
+                toggle_fullscreen(window_handle);
+            }
+        }
+        if (message == WM_SYSKEYDOWN && wParam == VK_RETURN && !(lParam & (1 << 30))) {
             toggle_fullscreen(window_handle);
         }
-    }
-    if (message == WM_SYSKEYDOWN && wParam == VK_RETURN) {
-        s.is_text = 1;
-    }
-    if (message == WM_SYSKEYDOWN && wParam == VK_RETURN && !(lParam & (1 << 30))) {
-        toggle_fullscreen(window_handle);
-    }
 
-    if (message == WM_KEYDOWN && wParam == 'R') reset(16, 16, 0);
-    if (message == WM_KEYDOWN && wParam == 'P') {
-        char path[MAX_PATH];
-        GetModuleFileNameA(NULL, path, MAX_PATH);
-        STARTUPINFOA si = { 0 };
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi = { 0 };
-        CreateProcessA(
-            path,       // Path to current executable
-            "",   // Mutable command line buffer
-            NULL,       // Process handle not inheritable
-            NULL,       // Thread handle not inheritable
-            FALSE,      // Set handle inheritance to FALSE
-            0,          // No creation flags (use CREATE_NEW_CONSOLE for a separate console)
-            NULL,       // Use parent's environment block
-            NULL,       // Use parent's starting directory
-            &si,
-            &pi);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-    }
-    if (message == WM_KEYDOWN && wParam == 'T') s.seq=seq_empty;
-    if (message == WM_KEYDOWN && wParam == 'L') load();
-    if (message == WM_KEYDOWN && wParam == 'J') save();
-    if (message == WM_KEYDOWN && wParam == 'Z') s.dx += 1000;
-    if (message == WM_KEYDOWN && wParam == 'X') s.dx -= 1000;
-    if (message == WM_KEYDOWN && wParam == 'H')
-    {
-        if (!is_sock) {
-            WSAStartup(MAKEWORD(2, 2), &wsa);
-            sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            u_long nb = 1;
-            ioctlsocket(sock, FIONBIO, &nb);
-            addr.sin_family = AF_INET;
-            addr.sin_addr.s_addr = htonl(INADDR_ANY);
-            addr.sin_port = htons((u_short)atoi("12345"));
-            if (bind(sock, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
-                printf("bind failed: %d\n", WSAGetLastError());
+        if (message == WM_KEYDOWN && wParam == 'R') reset(16, 16, 0);
+        if (message == WM_KEYDOWN && wParam == 'P') {
+            char path[MAX_PATH];
+            GetModuleFileNameA(NULL, path, MAX_PATH);
+            STARTUPINFOA si = { 0 };
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi = { 0 };
+            CreateProcessA(
+                path,       // Path to current executable
+                "",   // Mutable command line buffer
+                NULL,       // Process handle not inheritable
+                NULL,       // Thread handle not inheritable
+                FALSE,      // Set handle inheritance to FALSE
+                0,          // No creation flags (use CREATE_NEW_CONSOLE for a separate console)
+                NULL,       // Use parent's environment block
+                NULL,       // Use parent's starting directory
+                &si,
+                &pi);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        if (message == WM_KEYDOWN && wParam == 'T') s.seq = seq_empty;
+        if (message == WM_KEYDOWN && wParam == 'L') load();
+        if (message == WM_KEYDOWN && wParam == 'J') save();
+        if (message == WM_KEYDOWN && wParam == 'Z') s.dx += 1000;
+        if (message == WM_KEYDOWN && wParam == 'X') s.dx -= 1000;
+        if (message == WM_KEYDOWN && wParam == 'H')
+        {
+            if (!is_sock) {
+                WSAStartup(MAKEWORD(2, 2), &wsa);
+                sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                u_long nb = 1;
+                ioctlsocket(sock, FIONBIO, &nb);
+                addr.sin_family = AF_INET;
+                addr.sin_addr.s_addr = htonl(INADDR_ANY);
+                addr.sin_port = htons((u_short)atoi("12345"));
+                if (bind(sock, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
+                    printf("bind failed: %d\n", WSAGetLastError());
+                }
+                is_sock = 1;
+
             }
-            is_sock = 1;
+        }
+        if (message == WM_KEYDOWN && wParam == 'M') { s.t.id = 11; tool(); }
+        if (message == WM_KEYDOWN && wParam == 'N') { neu(); }
+        if (message == WM_KEYDOWN && wParam == VK_SHIFT) s.speed = 1;
+        if (message == WM_KEYUP && wParam == VK_SHIFT) s.speed = 0;
+        if (message == WM_KEYDOWN && wParam == 'Y') {
+            char c = s.channel; c++; c %= 3; channel(c);
+        }
+        if (message == WM_KEYDOWN && wParam == VK_TAB) {
 
+            if (!s.is_mouse) {
+                while (ShowCursor(TRUE) <= 0);
+                POINT p = { s.t.x + s.dx, frame.height - s.t.y - s.dy };
+                ClientToScreen(window_handle, &p);
+                SetCursorPos(p.x, p.y);
+            }
+            x -= s.dx;
+            y -= s.dy;
+            s.is_mouse = 1;
+        }
+        if (message == WM_KEYUP && wParam == VK_TAB) {
+            while (ShowCursor(FALSE) >= 0);
+            if (isTracking) {
+                s.is_mouse = 0;
+                RECT rc;
+                GetClientRect(window_handle, &rc);
+                POINT center = { rc.right / 2, rc.bottom / 2 };
+                ClientToScreen(window_handle, &center);
+                SetCursorPos(center.x, center.y);
+                s.t.counter = 0; s.t.id = 10; tool(); s.t.id = 2;
+            }
         }
     }
-    if (message == WM_KEYDOWN && wParam == 'M') { s.t.id = 11; tool(); }
-    if (message == WM_KEYDOWN && wParam == VK_SHIFT) s.speed = 1;
-    if (message == WM_KEYUP && wParam == VK_SHIFT) s.speed = 0;
-    if (message == WM_KEYDOWN && wParam == 'Y') {
-        char c = s.channel; c++; c %= 3; channel(c);
+    if (message == WM_KEYDOWN && wParam == VK_RETURN) { 
+        if (s.is_text) {
+            printf("player: %s\n", s.msg);
+            int c2 = s.text_cur;
+            strcpy(&s.text[s.text_cur], s.msg);
+            s.text_cur = s.text_cur + s.msg_len+1;
+            s.text[s.text_cur+1] = '\0';
+            s.select = get_name(0, "text");
+            s.t.id = 0; tool();
+            s.t.x = s.scene[s.control].x;
+            s.t.y = s.scene[s.control].y;
+            s.t.s = 7.;
+            s.t.ia = c2;
+            s.t.id = 7; tool();
+        }
+        s.msg_len = 0;
+        s.msg[0] = '\0';
+        s.is_text= !s.is_text;
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE) { s.quit = 1; }
-    if (message == WM_KEYDOWN && wParam == VK_TAB) {
-
-        if (!s.is_mouse) {
-            while (ShowCursor(TRUE) <= 0);
-            POINT p = { s.t.x + s.dx, frame.height - s.t.y - s.dy };
-            ClientToScreen(window_handle, &p);
-            SetCursorPos(p.x, p.y);
-        }
-        x -= s.dx;
-        y -= s.dy;
-        s.is_mouse = 1;
-    }
-    if (message == WM_KEYUP && wParam == VK_TAB) {
-        while (ShowCursor(FALSE) >= 0);
-        if (isTracking) {
-            s.is_mouse = 0;
-            RECT rc;
-            GetClientRect(window_handle, &rc);
-            POINT center = { rc.right / 2, rc.bottom / 2 };
-            ClientToScreen(window_handle, &center);
-            SetCursorPos(center.x, center.y);
-            s.t.counter = 0; s.t.id = 10; tool(); s.t.id = 2;
-        }
-    }
-
     switch (message) {
     case WM_QUIT: {} break;
     case WM_DESTROY: {
@@ -996,8 +999,7 @@ LRESULT CALLBACK wpm(HWND window_handle,
             s.look_y = y;
             s.t.x = x;
             s.t.y = y;
-            printf("M %i %i \n", x, y);
-
+           // printf("M %i %i \n", x, y);
             for (int i = 0; i < count; i++) {
                 if (!s.scene[i].is_spawned) continue;
                 if (dist(
@@ -1228,8 +1230,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         QueryPerformanceFrequency(&s.freq);
         QueryPerformanceCounter(&s.end);
+        if (!s.is_text) {
         if (GetForegroundWindow() == window_handle) {
-            if (isTracking) {
+            if (isTracking&& s.is_mouse) {
                 if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) {
                  if (!strcmp("pixel", tools[s.t.id])) { tool(); }
                   //  if (!strcmp("path", tools[s.t.id])) { tool(); }
@@ -1257,6 +1260,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             if (GetAsyncKeyState(VK_DOWN) & 0x8000) { s.dy += 1.; }
             if (GetAsyncKeyState(VK_RIGHT) & 0x8000) { s.dx -= 1.; }
             if (GetAsyncKeyState(VK_LEFT) & 0x8000) { s.dx += 1.; }
+        }
         }
         process(.1);
         while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
